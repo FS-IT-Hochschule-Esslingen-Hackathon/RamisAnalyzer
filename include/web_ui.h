@@ -1,0 +1,54 @@
+#pragma once
+
+#include <Arduino.h>
+#include <functional>
+#include <stdint.h>
+
+struct WebUiState {
+    bool sdOk = false;
+    uint64_t sdSizeMb = 0;
+    bool wm8960Found = false;
+    bool audioReady = false;
+    float speakerDb = -12.0f;
+
+    uint32_t clipsGoal = 0;
+    uint32_t clipsPostHit = 0;
+    uint32_t clipsPlayNoise = 0;
+    uint32_t clipsSilence = 0;
+
+    String selectedClass = "goal";
+    String selectedChannel = "both";
+    bool autoTrigger = false;
+
+    uint16_t scoreT1 = 0;
+    uint16_t scoreT2 = 0;
+
+    String lastMessage = "Bereit.";
+};
+
+struct WebUiCallbacks {
+    std::function<String()> onSdTest;
+    std::function<String()> onI2cScan;
+    std::function<String()> onDisplayRefresh;
+    std::function<String()> onPlayTone;
+    std::function<String(float deltaDb)> onAdjustVolume;
+    std::function<String(const String& label, const String& channel)> onRecordClip;
+    std::function<String()> onScoreUndo;
+    std::function<String()> onScoreReset;
+    std::function<void(WebUiState* out)> onRefreshState;
+};
+
+/**
+ * @brief Starts the Wi-Fi SoftAP, captive-portal DNS server, and HTTP web UI.
+ */
+bool webUiInit(const WebUiCallbacks& callbacks);
+
+/**
+ * @brief Handles incoming DNS and HTTP client requests. Call regularly from loop().
+ */
+void webUiLoop();
+
+/**
+ * @brief Returns the SoftAP IP address string (e.g. "192.168.4.1").
+ */
+String webUiGetIp();

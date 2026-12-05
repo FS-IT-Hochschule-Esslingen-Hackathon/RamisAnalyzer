@@ -13,28 +13,43 @@ constexpr int PIN_PDM_DATA     = 41;  // Sense-Board intern
 
 // --- Audio: Tor T2 + Speaker (WM8960 Audio Codec Board, I2S_NUM_1 Full-Duplex Slave) ---
 // WM8960 läuft mit festem 24.0-MHz-Oszillator als I2S-Master (kein MCLK-Pin nötig).
-constexpr int PIN_I2S_BCLK     = 1;   // D0
-constexpr int PIN_I2S_LRCLK    = 2;   // D1 (DLRC + ALRC gebrückt)
-constexpr int PIN_I2S_ADCDAT   = 3;   // D2 (Strapping-Pin; Ext. Mic T2 -> ESP32)
-constexpr int PIN_I2S_DACDAT   = 4;   // D3 (ESP32 -> Speaker)
+constexpr int PIN_I2S_DACDAT   = 1;   // D0 (ESP32 -> WM8960 DDAT / Speaker)
+constexpr int PIN_I2S_BCLK     = 2;   // D1 (WM8960 BCLK)
+constexpr int PIN_I2S_LRCLK    = 3;   // D2 (Strapping-Pin; WM8960 DLRC + ALRC gebrückt)
+constexpr int PIN_I2S_ADCDAT   = 4;   // D3 (WM8960 ADAT / Ext. Mic T2 -> ESP32)
 
 // --- I2C (WM8960 Control) ---
 constexpr int     PIN_I2C_SDA      = 5;     // D4
 constexpr int     PIN_I2C_SCL      = 6;     // D5
 constexpr uint8_t WM8960_I2C_ADDR  = 0x1A;
 
+// --- Gemeinsamer SPI-Bus (Onboard microSD + RB-TFT1.8) ---
+constexpr int PIN_SPI_SCK      = 7;   // D8  (SD SCK + Display SCL)
+constexpr int PIN_SPI_MISO     = 8;   // D9  (SD MISO — fest auf Sense-Board verdrahtet)
+constexpr int PIN_SPI_MOSI     = 9;   // D10 (SD MOSI + Display SDA)
+
+// --- Onboard microSD-Slot (XIAO Sense, für Trainings-/Testdaten) ---
+// Hinweis: GPIO21 ist auf dem Sense-Board fest mit SD_CS verbunden (shared mit LED_BUILTIN).
+// GPIO21 darf daher NICHT als Blink-LED angesteuert werden!
+constexpr int         PIN_SD_CS       = 21;
+constexpr uint32_t    SD_SPI_FREQ_HZ  = 4000000;
+constexpr const char* SD_DATASET_ROOT = "/dataset";
+
 // --- SPI Display: Joy-IT RB-TFT1.8 (ST7735R, 128x160, 4-Draht-SPI, 3.3 V) ---
-constexpr int PIN_TFT_SCK      = 7;   // D8  (Display-Beschriftung: SCL)
-constexpr int PIN_TFT_MOSI     = 9;   // D10 (Display-Beschriftung: SDA)
-constexpr int PIN_TFT_DC       = 8;   // D9  (Display-Beschriftung: RS/DC)
-constexpr int PIN_TFT_CS       = 44;  // D7  (Display-Beschriftung: CS)
-constexpr int PIN_TFT_RST      = 43;  // D6  (Display-Beschriftung: RES; frei da kein MCLK)
+constexpr int PIN_TFT_SCK      = PIN_SPI_SCK;   // D8  (Display-Beschriftung: SCL)
+constexpr int PIN_TFT_MOSI     = PIN_SPI_MOSI;  // D10 (Display-Beschriftung: SDA)
+constexpr int PIN_TFT_DC       = 43;            // D6  (Display RS/DC; frei da WM8960 ohne MCLK)
+constexpr int PIN_TFT_CS       = 44;            // D7  (Display CS)
+constexpr int PIN_TFT_RST      = -1;            // Display RES fest an 3V3 (Software-Reset)
 constexpr int TFT_WIDTH        = 128;
 constexpr int TFT_HEIGHT       = 160;
 
-// --- Status & Steuerung ---
-constexpr int PIN_STATUS_LED   = 21;  // LED_BUILTIN (active-LOW auf XIAO ESP32-S3)
-constexpr int PIN_BTN_BOOT     = 0;   // BOOT-Taster (nur nach Booten für UNDO/RESET)
+// --- Steuerung (Handy-Webinterface + Serial; BOOT-Taste unter Sense-Board verdeckt) ---
+constexpr int         PIN_BTN_BOOT     = 0;
+constexpr const char* WIFI_AP_SSID     = "Tischkicker-AI";
+constexpr const char* WIFI_AP_PASSWORD = "kicker123";
+constexpr uint16_t    WEB_SERVER_PORT  = 80;
+constexpr uint16_t    DNS_SERVER_PORT  = 53;
 
 // --- Serial, Audio & TinyML Parameter ---
 constexpr uint32_t SERIAL_BAUD_RATE       = 115200;

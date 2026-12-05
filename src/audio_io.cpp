@@ -1,0 +1,277 @@
+#include "audio_io.h"
+
+#include <Arduino.h>
+#include <SparkFun_WM8960_Arduino_Library.h>
+#include <Wire.h>
+#include <driver/i2s_std.h>
+#include <math.h>
+#include "config.h"
+
+namespace {
+
+constexpr uint32_t I2C_CLOCK_HZ       = 100000;
+constexpr float    SPK_MIN_DB         = -40.0f;
+constexpr float    SPK_MAX_DB         = 0.0f;
+constexpr size_t   TONE_CHUNK_FRAMES  = 256;  // 256 stereo frames = 1024 bytes in internal SRAM
+
+WM8960 codec;
+bool wireInitialized = false;
+bool i2s1Initialized = false;
+bool wm8960Ready = false;
+
+i2s_chan_handle_t i2s1TxHandle = nullptr;
+i2s_chan_handle_t i2s1RxHandle = nullptr;
+
+float clampSpeakerDb(float dB) {
+    if (dB < SPK_MIN_DB) return SPK_MIN_DB;
+    if (dB > SPK_MAX_DB) return SPK_MAX_DB;
+    return dB;
+}
+
+void ensureWire() {
+    if (!wireInitialized) {
+        Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+        Wire.setClock(I2C_CLOCK_HZ);
+        wireInitialized = true;
+    }
+}
+
+bool configureWM8960(float initialSpeakerDb) {
+    ensureWire();
+
+    if (!codec.begin(Wire)) {
+        Serial.println("[Audio] ERROR: WM8960 begin() failed (no ACK at 0x1A).");
+        return false;
+    }
+
+    bool ok = true;
+    ok &= codec.enableVREF();
+    ok &= codec.setVMID(WM8960_VMIDSEL_2X50KOHM);
+    delay(100);
+
+    // Fixed 24.0 MHz on-board oscillator -> PLL -> 12.288 MHz SYSCLK -> 16.000 kHz exact
+    ok &= codec.setPLLPRESCALE(WM8960_PLLPRESCALE_DIV_2);  // 24 MHz / 2 = 12 MHz
+    ok &= codec.setSMD(WM8960_PLL_MODE_FRACTIONAL);
+    ok &= codec.setPLLN(8);
+    ok &= codec.setPLLK(0x31, 0x26, 0xE9);                 // R = 8.192 -> f2 = 98.304 MHz
+    ok &= codec.setSYSCLKDIV(WM8960_SYSCLK_DIV_BY_2);      // SYSCLK = 98.304 / (4 * 2) = 12.288 MHz
+    ok &= codec.enablePLL();
+    delay(10);
+
+    ok &= codec.setCLKSEL(WM8960_CLKSEL_PLL);
+    ok &= codec.setADCDIV(3);                              // 12.288 MHz / (3 * 256) = 16.0 kHz
+    ok &= codec.setDACDIV(3);                              // 12.288 MHz / (3 * 256) = 16.0 kHz
+    ok &= codec.setBCLKDIV(12);                            // 12.288 MHz / 24 = 512 kHz (32 * 16 kHz)
+    ok &= codec.setDCLKDIV(WM8960_DCLKDIV_16);             // Class-D amp clock = 768 kHz
+
+    // I2S Master mode: 16-bit Philips I2S; share DLRC internally and float ALRC pin
+    ok &= codec.setWL(WM8960_WL_16BIT);
+    ok &= codec.setALRCGPIO();
+    ok &= codec.enableMasterMode();
+
+    // DAC & Output Mixer -> Left Speaker (SL+ / SL-)
+    ok &= codec.enableDacLeft();
+    ok &= codec.enableDacRight();
+    // Use raw 255 (0 dB) directly to avoid SparkFun setDac*DigitalVolumeDB() offset bug
+    ok &= codec.setDacLeftDigitalVolume(255);
+    ok &= codec.setDacRightDigitalVolume(255);
+    ok &= codec.disableDacMute();
+
+    ok &= codec.enableLOMIX();
+    ok &= codec.enableROMIX();
+    ok &= codec.enableLD2LO();
+    ok &= codec.enableRD2RO();
+
+    ok &= codec.setSpeakerDcGain(WM8960_SPEAKER_BOOST_GAIN_0DB);
+    ok &= codec.setSpeakerAcGain(WM8960_SPEAKER_BOOST_GAIN_0DB);
+    ok &= codec.setSpeakerVolumeDB(clampSpeakerDb(initialSpeakerDb));
+    ok &= codec.enableSpeakers();
+
+    if (!ok) {
+        Serial.println("[Audio] ERROR: One or more WM8960 I2C register writes failed.");
+        return false;
+    }
+
+    wm8960Ready = true;
+    Serial.printf("[Audio] WM8960 initialized (24 MHz PLL -> 16 kHz I2S Master, SPK=%.1f dB).\n",
+                  clampSpeakerDb(initialSpeakerDb));
+    return true;
+}
+
+bool configureI2S1Slave() {
+    if (i2s1Initialized) {
+        return true;
+    }
+
+    i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_SLAVE);
+    chanCfg.auto_clear = true;
+
+    esp_err_t err = i2s_new_channel(&chanCfg, &i2s1TxHandle, &i2s1RxHandle);
+    if (err != ESP_OK) {
+        Serial.printf("[Audio] ERROR: i2s_new_channel(I2S_NUM_1) failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    i2s_std_config_t stdCfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = I2S_GPIO_UNUSED,
+            .bclk = static_cast<gpio_num_t>(PIN_I2S_BCLK),
+            .ws = static_cast<gpio_num_t>(PIN_I2S_LRCLK),
+            .dout = static_cast<gpio_num_t>(PIN_I2S_DACDAT),
+            .din = static_cast<gpio_num_t>(PIN_I2S_ADCDAT),
+            .invert_flags = {
+                .mclk_inv = false,
+                .bclk_inv = false,
+                .ws_inv = false,
+            },
+        },
+    };
+
+    err = i2s_channel_init_std_mode(i2s1TxHandle, &stdCfg);
+    if (err != ESP_OK) {
+        Serial.printf("[Audio] ERROR: i2s_channel_init_std_mode(TX) failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    err = i2s_channel_init_std_mode(i2s1RxHandle, &stdCfg);
+    if (err != ESP_OK) {
+        Serial.printf("[Audio] ERROR: i2s_channel_init_std_mode(RX) failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    err = i2s_channel_enable(i2s1TxHandle);
+    if (err != ESP_OK) {
+        Serial.printf("[Audio] ERROR: i2s_channel_enable(TX) failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    err = i2s_channel_enable(i2s1RxHandle);
+    if (err != ESP_OK) {
+        Serial.printf("[Audio] ERROR: i2s_channel_enable(RX) failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    i2s1Initialized = true;
+    Serial.println("[Audio] I2S_NUM_1 Full-Duplex Slave enabled (16 kHz, 16-bit Stereo).");
+    return true;
+}
+
+}  // namespace
+
+bool audioScanI2C(bool* wm8960FoundOut) {
+    ensureWire();
+
+    bool anyFound = false;
+    bool wmFound = false;
+
+    Serial.printf("[I2C] Scanning SDA=GPIO%d, SCL=GPIO%d...\n", PIN_I2C_SDA, PIN_I2C_SCL);
+    for (uint8_t addr = 0x03; addr <= 0x77; ++addr) {
+        Wire.beginTransmission(addr);
+        const uint8_t err = Wire.endTransmission();
+        if (err == 0) {
+            anyFound = true;
+            if (addr == WM8960_I2C_ADDR) {
+                wmFound = true;
+                Serial.printf("[I2C] Found device at 0x%02X (WM8960)\n", addr);
+            } else {
+                Serial.printf("[I2C] Found device at 0x%02X\n", addr);
+            }
+        }
+    }
+
+    if (!anyFound) {
+        Serial.println("[I2C] No I2C devices found.");
+    }
+    if (wm8960FoundOut != nullptr) {
+        *wm8960FoundOut = wmFound;
+    }
+    return anyFound;
+}
+
+bool audioInitWM8960AndI2S1(float initialSpeakerDb) {
+    if (!configureWM8960(initialSpeakerDb)) {
+        return false;
+    }
+    return configureI2S1Slave();
+}
+
+bool audioPlayTestTone(float freqHz, uint32_t durationMs, float amplitude) {
+    if (!i2s1Initialized || i2s1TxHandle == nullptr) {
+        Serial.println("[Audio] ERROR: I2S_NUM_1 not initialized.");
+        return false;
+    }
+
+    if (amplitude < 0.0f) amplitude = 0.0f;
+    if (amplitude > 0.9f) amplitude = 0.9f;
+
+    const uint32_t totalFrames = (AUDIO_SAMPLE_RATE * durationMs) / 1000;
+    const uint32_t fadeFrames = (AUDIO_SAMPLE_RATE * 10) / 1000;  // 10 ms fade-in/out
+    const float phaseInc = (2.0f * static_cast<float>(M_PI) * freqHz) / static_cast<float>(AUDIO_SAMPLE_RATE);
+
+    int16_t stereoChunk[TONE_CHUNK_FRAMES * 2];
+    float phase = 0.0f;
+    uint32_t framesSent = 0;
+    size_t totalBytesWritten = 0;
+
+    while (framesSent < totalFrames) {
+        const uint32_t remaining = totalFrames - framesSent;
+        const size_t chunkFrames = (remaining < TONE_CHUNK_FRAMES) ? remaining : TONE_CHUNK_FRAMES;
+
+        for (size_t i = 0; i < chunkFrames; ++i) {
+            const uint32_t idx = framesSent + i;
+            float env = 1.0f;
+            if (idx < fadeFrames) {
+                env = static_cast<float>(idx) / static_cast<float>(fadeFrames);
+            } else if (idx > totalFrames - fadeFrames) {
+                env = static_cast<float>(totalFrames - idx) / static_cast<float>(fadeFrames);
+            }
+
+            const int16_t sample = static_cast<int16_t>(sinf(phase) * amplitude * env * 32767.0f);
+            stereoChunk[2 * i] = sample;
+            stereoChunk[2 * i + 1] = sample;
+
+            phase += phaseInc;
+            if (phase >= 2.0f * static_cast<float>(M_PI)) {
+                phase -= 2.0f * static_cast<float>(M_PI);
+            }
+        }
+
+        size_t bytesWritten = 0;
+        const esp_err_t err = i2s_channel_write(
+            i2s1TxHandle,
+            stereoChunk,
+            chunkFrames * 2 * sizeof(int16_t),
+            &bytesWritten,
+            pdMS_TO_TICKS(500));
+
+        if (err != ESP_OK) {
+            Serial.printf("[Audio] ERROR: i2s_channel_write failed: %s\n", esp_err_to_name(err));
+            return false;
+        }
+        totalBytesWritten += bytesWritten;
+        framesSent += chunkFrames;
+    }
+
+    // Flush with 32 ms of silence so no stale sample lingers in DMA
+    memset(stereoChunk, 0, sizeof(stereoChunk));
+    for (int k = 0; k < 2; ++k) {
+        size_t bytesWritten = 0;
+        i2s_channel_write(i2s1TxHandle, stereoChunk, sizeof(stereoChunk), &bytesWritten, pdMS_TO_TICKS(200));
+    }
+
+    Serial.printf("[Audio] Played %.0f Hz test tone (%lu ms, %u bytes written).\n",
+                  freqHz,
+                  static_cast<unsigned long>(durationMs),
+                  static_cast<unsigned>(totalBytesWritten));
+    return true;
+}
+
+bool audioSetSpeakerVolumeDB(float dB) {
+    if (!wm8960Ready) {
+        return false;
+    }
+    const float clamped = clampSpeakerDb(dB);
+    return codec.setSpeakerVolumeDB(clamped);
+}
