@@ -112,8 +112,8 @@ bool configureWM8960(float initialSpeakerDb) {
     ok &= codec.connectRMN1();
     ok &= codec.disableLINMUTE();
     ok &= codec.disableRINMUTE();
-    ok &= codec.setLINVOLDB(0.0f);
-    ok &= codec.setRINVOLDB(0.0f);
+    ok &= codec.setLINVOLDB(-6.0f);
+    ok &= codec.setRINVOLDB(-6.0f);
     ok &= codec.setLMICBOOST(WM8960_MIC_BOOST_GAIN_0DB);
     ok &= codec.setRMICBOOST(WM8960_MIC_BOOST_GAIN_0DB);
     ok &= codec.connectLMIC2B();

@@ -12,7 +12,7 @@
 namespace {
 
 constexpr float DEFAULT_SPEAKER_DB = -3.0f;
-constexpr float DEFAULT_MIC_GAIN_DB = 0.0f;
+constexpr float DEFAULT_MIC_GAIN_DB = -6.0f;
 constexpr size_t AUDIO_CHUNK_SAMPLES = 256;  // 16 ms @ 16 kHz
 constexpr size_t UNDO_HISTORY_MAX = 64;
 

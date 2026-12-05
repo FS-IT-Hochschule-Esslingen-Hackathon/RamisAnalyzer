@@ -11,7 +11,7 @@ struct WebUiState {
     bool audioReady = false;
     float speakerDb = -3.0f;
     float t1GainDb = 0.0f;
-    float micGainDb = 0.0f;
+    float micGainDb = -6.0f;
     float rmsT1 = 0.0f;
     float rmsT2 = 0.0f;
     bool isRecording = false;
