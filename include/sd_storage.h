@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <functional>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -47,6 +48,26 @@ bool sdWriteWav16kMono(const char* path, const int16_t* samples, size_t sampleCo
  * @brief Counts existing .wav clips in /dataset/<label>.
  */
 uint32_t sdCountClipsInClass(const char* label);
+
+/**
+ * @brief Reads a 160x128 RGB565 boot banner (40960 bytes) into pixelBuf160x128.
+ */
+bool sdReadBannerRgb565(const char* primaryPath, const char* fallbackPath, uint16_t* pixelBuf160x128);
+
+/**
+ * @brief Loads a 16-bit PCM WAV file (resampling/mixing to 16 kHz Mono if needed) into PSRAM.
+ */
+bool sdLoadWav16kMonoToPsram(const char* primaryPath,
+                             const char* fallbackPath,
+                             int16_t** pcmOut,
+                             size_t* sampleCountOut);
+
+/**
+ * @brief Streams a 16-bit PCM WAV file in 16 kHz Mono chunks via onChunk callback.
+ */
+bool sdStreamWav16kMono(const char* primaryPath,
+                        const char* fallbackPath,
+                        const std::function<bool(const int16_t* samples, size_t count)>& onChunk);
 
 /**
  * @brief Returns a human-readable card type string (NONE, MMC, SDSC, SDHC, UNKNOWN).

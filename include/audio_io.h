@@ -33,6 +33,11 @@ bool audioInitPdmT1();
 bool audioPlayTestTone(float freqHz = 440.0f, uint32_t durationMs = 500, float amplitude = 0.55f);
 
 /**
+ * @brief Plays a 16-kHz 16-bit mono PCM buffer over I2S_NUM_1 TX (duplicated to L/R).
+ */
+bool audioPlayPcmMono(const int16_t* samples, size_t count);
+
+/**
  * @brief Sets WM8960 speaker output volume in dB (clamped to [-40.0, 0.0]).
  */
 bool audioSetSpeakerVolumeDB(float dB);

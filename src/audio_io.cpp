@@ -324,6 +324,37 @@ bool audioPlayTestTone(float freqHz, uint32_t durationMs, float amplitude) {
     return true;
 }
 
+bool audioPlayPcmMono(const int16_t* samples, size_t count) {
+    if (!i2s1Initialized || i2s1TxHandle == nullptr || samples == nullptr || count == 0) {
+        return false;
+    }
+
+    int16_t stereoChunk[TONE_CHUNK_FRAMES * 2];
+    size_t sent = 0;
+
+    while (sent < count) {
+        const size_t chunk = (count - sent < TONE_CHUNK_FRAMES) ? (count - sent) : TONE_CHUNK_FRAMES;
+        for (size_t i = 0; i < chunk; ++i) {
+            const int16_t s = samples[sent + i];
+            stereoChunk[2 * i] = s;
+            stereoChunk[2 * i + 1] = s;
+        }
+        size_t bytesWritten = 0;
+        const esp_err_t err = i2s_channel_write(
+            i2s1TxHandle, stereoChunk, chunk * 2 * sizeof(int16_t), &bytesWritten, pdMS_TO_TICKS(500));
+        if (err != ESP_OK) {
+            Serial.printf("[Audio] ERROR: audioPlayPcmMono write failed: %s\n", esp_err_to_name(err));
+            return false;
+        }
+        sent += chunk;
+    }
+
+    memset(stereoChunk, 0, sizeof(stereoChunk));
+    size_t bw = 0;
+    i2s_channel_write(i2s1TxHandle, stereoChunk, sizeof(stereoChunk), &bw, pdMS_TO_TICKS(200));
+    return true;
+}
+
 bool audioSetSpeakerVolumeDB(float dB) {
     if (!wm8960Ready) {
         return false;

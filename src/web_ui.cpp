@@ -57,9 +57,29 @@ button.danger{border-color:#6e2b2b;color:#ffa198}
 <div class="card">
   <h1>Tischkicker Tor-Analysator</h1>
   <div class="badges">
+    <span id="bState" class="badge ok">READY</span>
     <span id="bSd" class="badge">SD: ...</span>
     <span id="bWm" class="badge">WM8960: ...</span>
     <span id="bVol" class="badge">Speaker: -- dB</span>
+  </div>
+  <div class="grid2" style="margin-top:10px">
+    <button id="m_match" onclick="act('set_mode&val=match')">MATCH (KI)</button>
+    <button id="m_rec" onclick="act('set_mode&val=recorder')">RECORDER</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>M5 · Scoreboard</h2>
+  <div class="score" id="scoreVal">T1 0 : 0 T2</div>
+  <div class="sub" id="eventLine" style="text-align:center;margin-bottom:10px">Bereit.</div>
+  <div class="grid2" style="margin-bottom:8px">
+    <button onclick="act('goal_t1')">+1 Tor T1</button>
+    <button onclick="act('goal_t2')">+1 Tor T2</button>
+  </div>
+  <div class="grid3">
+    <button onclick="act('undo')">UNDO</button>
+    <button onclick="act('jubel')">Jubel</button>
+    <button class="danger" onclick="act('reset')">RESET</button>
   </div>
 </div>
 
@@ -117,15 +137,6 @@ button.danger{border-color:#6e2b2b;color:#ffa198}
 </div>
 
 <div class="card">
-  <h2>M5 · Scoreboard</h2>
-  <div class="score" id="scoreVal">T1 0 : 0 T2</div>
-  <div class="grid2">
-    <button onclick="act('undo')">UNDO</button>
-    <button class="danger" onclick="act('reset')">RESET</button>
-  </div>
-</div>
-
-<div class="card">
   <h2>Status</h2>
   <div class="log" id="logBox">Verbinde...</div>
   <div class="sub" id="memInfo">WLAN: Tischkicker-AI · 192.168.4.1</div>
@@ -142,6 +153,12 @@ function apply(s){
   bWm.className='badge '+(s.wm8960Found?'ok':'bad');
 
   document.getElementById('bVol').textContent='Speaker: '+Math.round(s.speakerDb)+' dB';
+  const bSt=document.getElementById('bState');
+  bSt.textContent=s.matchState||'READY';
+  bSt.className='badge '+(s.matchState==='READY'?'ok':'');
+  document.getElementById('m_match').className=(s.appMode==='match')?'active':'';
+  document.getElementById('m_rec').className=(s.appMode==='recorder')?'active':'';
+  document.getElementById('eventLine').textContent=(s.lastEvent||'Bereit.')+' ('+(s.lastInferMs||0)+' ms)';
 
   document.getElementById('n_goal').textContent=s.clips.goal;
   document.getElementById('n_post_hit').textContent=s.clips.post_hit;
@@ -257,6 +274,10 @@ String buildStatusJson() {
     json += "\"silence\":" + String(gState.clipsSilence) + "},";
     json += "\"selectedClass\":\"" + jsonEscape(gState.selectedClass) + "\",";
     json += "\"selectedChannel\":\"" + jsonEscape(gState.selectedChannel) + "\",";
+    json += "\"appMode\":\"" + jsonEscape(gState.appMode) + "\",";
+    json += "\"matchState\":\"" + jsonEscape(gState.matchState) + "\",";
+    json += "\"lastEvent\":\"" + jsonEscape(gState.lastEvent) + "\",";
+    json += "\"lastInferMs\":" + String(gState.lastInferMs) + ",";
     json += "\"autoTrigger\":" + String(gState.autoTrigger ? "true" : "false") + ",";
     json += "\"scoreT1\":" + String(gState.scoreT1) + ",";
     json += "\"scoreT2\":" + String(gState.scoreT2) + ",";
@@ -325,6 +346,17 @@ void handleAction() {
                                  : "Auto-Trigger AUS.";
     } else if (cmd == "record" && gCallbacks.onRecordClip) {
         gState.lastMessage = gCallbacks.onRecordClip(gState.selectedClass, gState.selectedChannel);
+    } else if (cmd == "set_mode") {
+        if ((val == "match" || val == "recorder") && gCallbacks.onSetMode) {
+            gState.appMode = val;
+            gState.lastMessage = gCallbacks.onSetMode(val);
+        }
+    } else if (cmd == "goal_t1" && gCallbacks.onManualGoal) {
+        gState.lastMessage = gCallbacks.onManualGoal(1);
+    } else if (cmd == "goal_t2" && gCallbacks.onManualGoal) {
+        gState.lastMessage = gCallbacks.onManualGoal(2);
+    } else if (cmd == "jubel" && gCallbacks.onPlayJubel) {
+        gState.lastMessage = gCallbacks.onPlayJubel();
     } else if (cmd == "undo" && gCallbacks.onScoreUndo) {
         gState.lastMessage = gCallbacks.onScoreUndo();
     } else if (cmd == "reset" && gCallbacks.onScoreReset) {

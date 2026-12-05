@@ -135,3 +135,80 @@ void displayShowRecorderStatus(const char* activeClass,
     tft.setTextColor(ST77XX_CYAN);
     tft.print("Web: 192.168.4.1");
 }
+
+void displayShowBootBanner(const uint16_t* rgb565_160x128) {
+    if (!isInitialized) {
+        displayInit();
+    }
+    if (rgb565_160x128 != nullptr) {
+        tft.drawRGBBitmap(0, 0, rgb565_160x128, TFT_HEIGHT, TFT_WIDTH);
+        return;
+    }
+
+    tft.fillScreen(ST77XX_BLACK);
+    tft.fillRect(0, 0, TFT_HEIGHT, 24, ST77XX_BLUE);
+    tft.setTextColor(ST77XX_WHITE);
+    tft.setTextSize(1);
+    tft.setCursor(14, 8);
+    tft.print("TISCHKICKER TOR-AI");
+    tft.setTextSize(2);
+    tft.setTextColor(ST77XX_CYAN);
+    tft.setCursor(22, 54);
+    tft.print("BOOTING...");
+}
+
+void displayShowScoreboard(uint16_t scoreT1,
+                           uint16_t scoreT2,
+                           const char* stateLabel,
+                           const char* eventText,
+                           bool isGoalHighlight) {
+    if (!isInitialized) {
+        displayInit();
+    }
+
+    tft.fillScreen(ST77XX_BLACK);
+
+    uint16_t hdrColor = ST77XX_BLUE;
+    if (isGoalHighlight) {
+        hdrColor = ST77XX_GREEN;
+    } else if (stateLabel && strcmp(stateLabel, "READY") == 0) {
+        hdrColor = 0x03E0;  // dunkles Gruen
+    } else if (stateLabel && strcmp(stateLabel, "COOLDOWN") == 0) {
+        hdrColor = ST77XX_ORANGE;
+    }
+
+    tft.fillRect(0, 0, TFT_HEIGHT, 20, hdrColor);
+    tft.setTextColor(ST77XX_WHITE);
+    tft.setTextSize(1);
+    tft.setCursor(8, 6);
+    tft.printf("TOR-ANALYSATOR | %s", stateLabel ? stateLabel : "READY");
+
+    // Team labels
+    tft.setTextColor(ST77XX_CYAN);
+    tft.setCursor(24, 28);
+    tft.print("T1");
+    tft.setCursor(124, 28);
+    tft.print("T2");
+
+    // Large score centered
+    char scoreBuf[24];
+    snprintf(scoreBuf, sizeof(scoreBuf), "%u : %u", scoreT1, scoreT2);
+    tft.setTextSize(4);
+    tft.setTextColor(isGoalHighlight ? ST77XX_YELLOW : ST77XX_WHITE);
+    const int textW = static_cast<int>(strlen(scoreBuf)) * 24;
+    int sx = (TFT_HEIGHT - textW) / 2;
+    if (sx < 4) sx = 4;
+    tft.setCursor(sx, 44);
+    tft.print(scoreBuf);
+
+    // Event line
+    tft.setTextSize(1);
+    tft.setTextColor(isGoalHighlight ? ST77XX_GREEN : ST77XX_WHITE);
+    tft.setCursor(8, 90);
+    tft.print(eventText ? eventText : "Bereit.");
+
+    // Footer
+    tft.setTextColor(ST77XX_CYAN);
+    tft.setCursor(8, 110);
+    tft.print("Web: 192.168.4.1");
+}

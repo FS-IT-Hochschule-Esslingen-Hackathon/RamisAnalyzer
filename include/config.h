@@ -33,7 +33,10 @@ constexpr int PIN_SPI_MOSI     = 9;   // D10 (SD MOSI + Display SDA)
 // GPIO21 darf daher NICHT als Blink-LED angesteuert werden!
 constexpr int         PIN_SD_CS       = 21;
 constexpr uint32_t    SD_SPI_FREQ_HZ  = 4000000;
-constexpr const char* SD_DATASET_ROOT = "/dataset";
+constexpr const char* SD_DATASET_ROOT       = "/dataset";
+constexpr const char* SD_ROM_BANNER_PATH    = "/rom/banner.rgb";
+constexpr const char* SD_ROM_BOOT_WAV_PATH  = "/rom/boot.wav";
+constexpr const char* SD_ROM_JUBEL_WAV_PATH = "/rom/jubel.wav";
 
 // --- SPI Display: Joy-IT RB-TFT1.8 (ST7735R, 128x160, 4-Draht-SPI, 3.3 V) ---
 constexpr int PIN_TFT_SCK      = PIN_SPI_SCK;   // D8  (Display-Beschriftung: SCL)
@@ -65,7 +68,7 @@ constexpr uint32_t PRE_TRIGGER_SAMPLES    = (AUDIO_SAMPLE_RATE * PRE_TRIGGER_MS)
 constexpr float    AUTO_TRIGGER_RMS       = 0.045f;
 constexpr uint32_t AUTO_TRIGGER_HOLD_MS   = 1200;
 constexpr float    PDM_DC_ALPHA           = 0.995f;  // DC-Blocker (~80-100 Hz)
-constexpr float    RMS_ENERGY_GATE        = 0.015f;  // Am Kicker kalibrieren
+constexpr float    RMS_ENERGY_GATE        = 0.008f;  // Kalibriert: silence ~0.0013, goal ~0.0183
 constexpr float    GOAL_CONFIDENCE_MIN    = 0.80f;
 constexpr uint32_t GOAL_ARB_WINDOW_MS     = 500;
 constexpr uint32_t GOAL_COOLDOWN_MS       = 2500;

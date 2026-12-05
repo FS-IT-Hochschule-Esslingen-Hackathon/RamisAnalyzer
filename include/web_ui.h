@@ -23,6 +23,10 @@ struct WebUiState {
 
     String selectedClass = "goal";
     String selectedChannel = "both";
+    String appMode = "match";
+    String matchState = "READY";
+    String lastEvent = "Bereit.";
+    uint32_t lastInferMs = 0;
     bool autoTrigger = false;
 
     uint16_t scoreT1 = 0;
@@ -44,6 +48,9 @@ struct WebUiCallbacks {
     std::function<void(bool enabled)> onAutoTriggerChanged;
     std::function<String()> onScoreUndo;
     std::function<String()> onScoreReset;
+    std::function<String(int team)> onManualGoal;
+    std::function<String()> onPlayJubel;
+    std::function<String(const String& mode)> onSetMode;
     std::function<void(WebUiState* out)> onRefreshState;
 };
 
