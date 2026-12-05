@@ -579,7 +579,7 @@ void setup() {
         audioReady = audioInitWM8960AndI2S1(currentSpeakerDb);
     }
 
-    // 2. Boot Banner (/rom/banner.rgb) + Startup Sound (/rom/boot.wav, ~8.6s)
+    // 2. Boot Banner (/rom/banner.rgb) + Startup Sound (/rom/boot.wav aus PSRAM, ohne UART-Luecken)
     uint16_t* bannerBuf = static_cast<uint16_t*>(ps_malloc(TFT_HEIGHT * TFT_WIDTH * sizeof(uint16_t)));
     const bool hasBanner = (bannerBuf != nullptr) &&
                            sdReadBannerRgb565(SD_ROM_BANNER_PATH, "/banner.rgb", bannerBuf);
@@ -587,11 +587,16 @@ void setup() {
     if (bannerBuf) free(bannerBuf);
 
     if (audioReady) {
-        const bool playedBoot = sdStreamWav16kMono(
-            SD_ROM_BOOT_WAV_PATH, "/boot.wav", [](const int16_t* chunk, size_t n) {
-                return audioPlayPcmMono(chunk, n);
-            });
-        if (!playedBoot) {
+        int16_t* bootPcm = nullptr;
+        size_t bootSamples = 0;
+        const bool loadedBoot = sdLoadWav16kMonoToPsram(
+            SD_ROM_BOOT_WAV_PATH, "/boot.wav", &bootPcm, &bootSamples);
+        Serial.flush();
+        if (loadedBoot && bootPcm != nullptr && bootSamples > 0) {
+            audioPlayPcmMono(bootPcm, bootSamples);
+            free(bootPcm);
+        } else {
+            if (bootPcm) free(bootPcm);
             audioPlayTestTone(440.0f, 300, 0.55f);
         }
     }
