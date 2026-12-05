@@ -151,7 +151,7 @@ const ei_impulse_t impulse_1183725_1 = {
     .project_name = "ice447-project-1",
     .impulse_id = 1,
     .impulse_name = "Impulse #1",
-    .deploy_version = 1,
+    .deploy_version = 2,
 
     .nn_input_frame_size = 3960,
     .raw_sample_count = 16000,
