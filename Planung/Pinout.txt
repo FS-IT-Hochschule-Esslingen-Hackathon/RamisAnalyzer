@@ -1,0 +1,15 @@
+I2C
+- 5 --> SDA WM8960
+- 6 --> SCL WM8960
+
+I2S
+- 2 --> BCLK
+- 3 --> ALRC
+- 4 --> ADAT
+
+Display
+- 7 --> CS
+- 8 --> RES
+- 9 --> DC
+- 43 --> SCL (SPI CLOCK)
+- 44 --> SDA (SPI MOSI)
