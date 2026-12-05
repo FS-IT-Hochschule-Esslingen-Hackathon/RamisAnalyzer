@@ -1,8 +1,12 @@
 #include "web_ui.h"
 
 #include <DNSServer.h>
+#include <FS.h>
+#include <SD.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <algorithm>
+#include <vector>
 
 #include "config.h"
 
@@ -42,6 +46,11 @@ button.danger{border-color:#6e2b2b;color:#ffa198}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
 .log{font-family:ui-monospace,monospace;font-size:.82rem;background:#010409;border:1px solid var(--bd);border-radius:8px;padding:10px;min-height:44px;word-break:break-word}
 .sub{font-size:.78rem;color:var(--mut);margin-top:6px}
+.meter{height:10px;background:#010409;border:1px solid var(--bd);border-radius:6px;overflow:hidden;margin:4px 0 8px}
+.fill{height:100%;width:0%;background:var(--ok);transition:width .15s}
+.fitem{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 0;border-bottom:1px solid var(--bd);font-size:.82rem}
+.fitem:last-child{border-bottom:none}
+.fbtn{min-height:36px;min-width:38px;padding:4px 8px;font-size:.85rem}
 </style>
 </head>
 <body>
@@ -80,10 +89,31 @@ button.danger{border-color:#6e2b2b;color:#ffa198}
     <button id="ch_t2" onclick="act('set_channel&val=t2')">Nur T2</button>
   </div>
   <button class="primary" onclick="act('record')">Aufnahme starten (1,5 s)</button>
+  <div style="margin-top:10px">
+    <div class="sub">T1 (PDM) RMS: <span id="vT1">0.000</span> · Gain: <span id="gT1">0</span> dB</div>
+    <div class="meter"><div id="mT1" class="fill"></div></div>
+    <div class="grid2" style="margin-bottom:8px">
+      <button onclick="act('t1_down')">T1 -3 dB</button>
+      <button onclick="act('t1_up')">T1 +3 dB</button>
+    </div>
+    <div class="sub">T2 (Ext) RMS: <span id="vT2">0.000</span> · Gain: <span id="vGain">0</span> dB</div>
+    <div class="meter"><div id="mT2" class="fill" style="background:var(--acc)"></div></div>
+    <div class="grid2">
+      <button onclick="act('mic_down')">T2 -3 dB</button>
+      <button onclick="act('mic_up')">T2 +3 dB</button>
+    </div>
+  </div>
   <div class="row">
     <span>Auto-Trigger bei Schuss</span>
     <button id="btnAuto" style="min-width:110px" onclick="act('toggle_auto')">AUS</button>
   </div>
+</div>
+
+<div class="card">
+  <h2>Aufnahmen auf SD (<span id="fCls">goal</span>)</h2>
+  <audio id="player" controls style="width:100%;margin-bottom:8px"></audio>
+  <button style="width:100%;margin-bottom:8px" onclick="loadFiles()">Liste aktualisieren</button>
+  <div id="fileList" class="sub">Lade Dateien...</div>
 </div>
 
 <div class="card">
@@ -130,9 +160,36 @@ function apply(s){
   ba.className=s.autoTrigger?'active':'';
 
   document.getElementById('scoreVal').textContent='T1 '+s.scoreT1+' : '+s.scoreT2+' T2';
+  document.getElementById('vT1').textContent=s.rmsT1.toFixed(3);
+  document.getElementById('gT1').textContent=Math.round(s.t1GainDb);
+  document.getElementById('vT2').textContent=s.rmsT2.toFixed(3);
+  document.getElementById('vGain').textContent=Math.round(s.micGainDb);
+  document.getElementById('mT1').style.width=Math.min(100,Math.round(s.rmsT1*500))+'%';
+  document.getElementById('mT2').style.width=Math.min(100,Math.round(s.rmsT2*500))+'%';
+  document.getElementById('fCls').textContent=s.selectedClass;
+  if(window._lastCls!==s.selectedClass){window._lastCls=s.selectedClass;loadFiles();}
   document.getElementById('logBox').textContent=s.lastMessage||'Bereit.';
   document.getElementById('memInfo').textContent=
     'Heap: '+Math.round(s.heapFree/1024)+' KB · PSRAM: '+Math.round(s.psramSize/1048576)+' MB';
+}
+async function loadFiles(){
+  const box=document.getElementById('fileList');
+  try{
+    const r=await fetch('/api/files');
+    if(!r.ok)return;
+    const arr=await r.json();
+    if(!arr.length){box.textContent='Keine .wav-Dateien in dieser Klasse.';return;}
+    box.innerHTML=arr.map(f=>`<div class="fitem"><span>${f.name} (${Math.round(f.size/1024)} KB)</span><span style="display:flex;gap:4px"><button class="fbtn" onclick="playWav('${f.path}')">▶</button><a href="/api/wav?path=${encodeURIComponent(f.path)}&dl=1"><button class="fbtn">⬇</button></a><button class="fbtn danger" onclick="delWav('${f.path}')">✕</button></span></div>`).join('');
+  }catch(e){box.textContent='Fehler beim Laden.';}
+}
+function playWav(p){
+  const pl=document.getElementById('player');
+  pl.src='/api/wav?path='+encodeURIComponent(p)+'&t='+Date.now();
+  pl.play().catch(()=>{});
+}
+async function delWav(p){
+  await act('del_file&val='+encodeURIComponent(p));
+  loadFiles();
 }
 async function refresh(){
   try{
@@ -143,13 +200,17 @@ async function refresh(){
 async function act(q){
   try{
     const r=await fetch('/api/action?cmd='+q,{method:'POST'});
-    if(r.ok) apply(await r.json());
+    if(r.ok){
+      apply(await r.json());
+      if(q==='record'||q.startsWith('set_class')||q==='sd_test')loadFiles();
+    }
   }catch(e){
     document.getElementById('logBox').textContent='Verbindungsfehler zum ESP32.';
   }
 }
 refresh();
-setInterval(refresh,2500);
+loadFiles();
+setInterval(refresh,1000);
 </script>
 </body>
 </html>)rawliteral";
@@ -184,6 +245,11 @@ String buildStatusJson() {
     json += "\"wm8960Found\":" + String(gState.wm8960Found ? "true" : "false") + ",";
     json += "\"audioReady\":" + String(gState.audioReady ? "true" : "false") + ",";
     json += "\"speakerDb\":" + String(gState.speakerDb, 1) + ",";
+    json += "\"t1GainDb\":" + String(gState.t1GainDb, 1) + ",";
+    json += "\"micGainDb\":" + String(gState.micGainDb, 1) + ",";
+    json += "\"rmsT1\":" + String(gState.rmsT1, 4) + ",";
+    json += "\"rmsT2\":" + String(gState.rmsT2, 4) + ",";
+    json += "\"isRecording\":" + String(gState.isRecording ? "true" : "false") + ",";
     json += "\"clips\":{";
     json += "\"goal\":" + String(gState.clipsGoal) + ",";
     json += "\"post_hit\":" + String(gState.clipsPostHit) + ",";
@@ -229,6 +295,16 @@ void handleAction() {
         gState.lastMessage = gCallbacks.onAdjustVolume(3.0f);
     } else if (cmd == "vol_down" && gCallbacks.onAdjustVolume) {
         gState.lastMessage = gCallbacks.onAdjustVolume(-3.0f);
+    } else if (cmd == "t1_up" && gCallbacks.onAdjustT1Gain) {
+        gState.lastMessage = gCallbacks.onAdjustT1Gain(3.0f);
+    } else if (cmd == "t1_down" && gCallbacks.onAdjustT1Gain) {
+        gState.lastMessage = gCallbacks.onAdjustT1Gain(-3.0f);
+    } else if (cmd == "mic_up" && gCallbacks.onAdjustMicGain) {
+        gState.lastMessage = gCallbacks.onAdjustMicGain(3.0f);
+    } else if (cmd == "mic_down" && gCallbacks.onAdjustMicGain) {
+        gState.lastMessage = gCallbacks.onAdjustMicGain(-3.0f);
+    } else if (cmd == "del_file" && gCallbacks.onDeleteFile) {
+        gState.lastMessage = gCallbacks.onDeleteFile(val);
     } else if (cmd == "set_class") {
         if (val == "goal" || val == "post_hit" || val == "play_noise" || val == "silence") {
             gState.selectedClass = val;
@@ -241,8 +317,11 @@ void handleAction() {
         }
     } else if (cmd == "toggle_auto") {
         gState.autoTrigger = !gState.autoTrigger;
+        if (gCallbacks.onAutoTriggerChanged) {
+            gCallbacks.onAutoTriggerChanged(gState.autoTrigger);
+        }
         gState.lastMessage = gState.autoTrigger
-                                 ? "Auto-Trigger EIN (ab M2 aktiv)."
+                                 ? "Auto-Trigger EIN (schiessen zum Aufnehmen)."
                                  : "Auto-Trigger AUS.";
     } else if (cmd == "record" && gCallbacks.onRecordClip) {
         gState.lastMessage = gCallbacks.onRecordClip(gState.selectedClass, gState.selectedChannel);
@@ -255,6 +334,78 @@ void handleAction() {
     }
 
     sendStatusJson();
+}
+
+void handleFiles() {
+    String cls = server.arg("class");
+    if (cls != "goal" && cls != "post_hit" && cls != "play_noise" && cls != "silence") {
+        cls = gState.selectedClass;
+    }
+
+    struct Entry {
+        String name;
+        String path;
+        size_t size;
+    };
+    std::vector<Entry> entries;
+
+    const String dirPath = String(SD_DATASET_ROOT) + "/" + cls;
+    File dir = SD.open(dirPath);
+    if (dir && dir.isDirectory()) {
+        while (true) {
+            File f = dir.openNextFile();
+            if (!f) break;
+            if (!f.isDirectory()) {
+                String n = f.name();
+                const int slash = n.lastIndexOf('/');
+                const String base = (slash >= 0) ? n.substring(slash + 1) : n;
+                String lower = base;
+                lower.toLowerCase();
+                if (lower.endsWith(".wav")) {
+                    entries.push_back({base, dirPath + "/" + base, f.size()});
+                }
+            }
+            f.close();
+        }
+    }
+    if (dir) dir.close();
+
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        return a.name > b.name;
+    });
+
+    String json = "[";
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i > 0) json += ",";
+        json += "{\"name\":\"" + jsonEscape(entries[i].name) + "\",";
+        json += "\"path\":\"" + jsonEscape(entries[i].path) + "\",";
+        json += "\"size\":" + String(entries[i].size) + "}";
+    }
+    json += "]";
+    server.send(200, "application/json", json);
+}
+
+void handleWav() {
+    const String path = server.arg("path");
+    String lower = path;
+    lower.toLowerCase();
+    if (!path.startsWith(String(SD_DATASET_ROOT) + "/") || path.indexOf("..") >= 0 || !lower.endsWith(".wav")) {
+        server.send(400, "text/plain", "Invalid WAV path");
+        return;
+    }
+    File f = SD.open(path, FILE_READ);
+    if (!f || f.isDirectory()) {
+        if (f) f.close();
+        server.send(404, "text/plain", "File not found");
+        return;
+    }
+    if (server.arg("dl") == "1") {
+        const int slash = path.lastIndexOf('/');
+        const String base = (slash >= 0) ? path.substring(slash + 1) : path;
+        server.sendHeader("Content-Disposition", "attachment; filename=\"" + base + "\"");
+    }
+    server.streamFile(f, "audio/wav");
+    f.close();
 }
 
 void handleNotFound() {
@@ -281,6 +432,8 @@ bool webUiInit(const WebUiCallbacks& callbacks) {
 
     server.on("/", HTTP_GET, handleRoot);
     server.on("/api/status", HTTP_GET, handleStatus);
+    server.on("/api/files", HTTP_GET, handleFiles);
+    server.on("/api/wav", HTTP_GET, handleWav);
     server.on("/api/action", HTTP_POST, handleAction);
     server.onNotFound(handleNotFound);
     server.begin();

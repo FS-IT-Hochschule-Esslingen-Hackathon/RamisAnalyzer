@@ -15,3 +15,17 @@ void displayInit();
  * @param speakerDb   Current speaker volume in dB.
  */
 void displayShowM1Test(bool wm8960Found, bool sdOk, uint64_t sdSizeMb, float speakerDb);
+
+/**
+ * @brief Renders the M2/M3 dataset recorder status screen (160x128 landscape).
+ */
+void displayShowRecorderStatus(const char* activeClass,
+                               const char* channelTag,
+                               bool autoTrigger,
+                               bool isRecording,
+                               uint32_t nGoal,
+                               uint32_t nPost,
+                               uint32_t nPlay,
+                               uint32_t nSil,
+                               float rmsT1,
+                               float rmsT2);

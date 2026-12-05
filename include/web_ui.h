@@ -9,7 +9,12 @@ struct WebUiState {
     uint64_t sdSizeMb = 0;
     bool wm8960Found = false;
     bool audioReady = false;
-    float speakerDb = -12.0f;
+    float speakerDb = -3.0f;
+    float t1GainDb = 0.0f;
+    float micGainDb = 0.0f;
+    float rmsT1 = 0.0f;
+    float rmsT2 = 0.0f;
+    bool isRecording = false;
 
     uint32_t clipsGoal = 0;
     uint32_t clipsPostHit = 0;
@@ -32,7 +37,11 @@ struct WebUiCallbacks {
     std::function<String()> onDisplayRefresh;
     std::function<String()> onPlayTone;
     std::function<String(float deltaDb)> onAdjustVolume;
+    std::function<String(float deltaDb)> onAdjustT1Gain;
+    std::function<String(float deltaDb)> onAdjustMicGain;
     std::function<String(const String& label, const String& channel)> onRecordClip;
+    std::function<String(const String& path)> onDeleteFile;
+    std::function<void(bool enabled)> onAutoTriggerChanged;
     std::function<String()> onScoreUndo;
     std::function<String()> onScoreReset;
     std::function<void(WebUiState* out)> onRefreshState;

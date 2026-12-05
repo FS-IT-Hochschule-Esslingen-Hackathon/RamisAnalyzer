@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <SparkFun_WM8960_Arduino_Library.h>
 #include <Wire.h>
+#include <driver/i2s_pdm.h>
 #include <driver/i2s_std.h>
 #include <math.h>
 #include "config.h"
@@ -12,20 +13,53 @@ namespace {
 constexpr uint32_t I2C_CLOCK_HZ       = 100000;
 constexpr float    SPK_MIN_DB         = -40.0f;
 constexpr float    SPK_MAX_DB         = 0.0f;
+constexpr float    MIC_MIN_DB         = -17.25f;
+constexpr float    MIC_MAX_DB         = 30.0f;
+constexpr float    T1_MIN_DB          = -18.0f;
+constexpr float    T1_MAX_DB          = 24.0f;
 constexpr size_t   TONE_CHUNK_FRAMES  = 256;  // 256 stereo frames = 1024 bytes in internal SRAM
+constexpr size_t   RX_DMA_CHUNK       = 256;
 
 WM8960 codec;
 bool wireInitialized = false;
 bool i2s1Initialized = false;
+bool pdmT1Initialized = false;
 bool wm8960Ready = false;
 
 i2s_chan_handle_t i2s1TxHandle = nullptr;
 i2s_chan_handle_t i2s1RxHandle = nullptr;
+i2s_chan_handle_t i2s0PdmHandle = nullptr;
+
+// Internal DMA-capable SRAM staging buffers (never PSRAM)
+int16_t pdmDmaBuf[RX_DMA_CHUNK];
+int16_t i2s1RxDmaBuf[RX_DMA_CHUNK * 2];
+
+float t1PrevX = 0.0f;
+float t1PrevY = 0.0f;
+float t2PrevX = 0.0f;
+float t2PrevY = 0.0f;
+float t1GainLinear = 1.0f;
 
 float clampSpeakerDb(float dB) {
     if (dB < SPK_MIN_DB) return SPK_MIN_DB;
     if (dB > SPK_MAX_DB) return SPK_MAX_DB;
     return dB;
+}
+
+float clampMicDb(float dB) {
+    if (dB < MIC_MIN_DB) return MIC_MIN_DB;
+    if (dB > MIC_MAX_DB) return MIC_MAX_DB;
+    return dB;
+}
+
+int16_t applyDcBlocker(int32_t rawSample, float* prevX, float* prevY) {
+    const float x = static_cast<float>(rawSample);
+    const float y = x - *prevX + PDM_DC_ALPHA * (*prevY);
+    *prevX = x;
+    *prevY = y;
+    if (y > 32767.0f) return 32767;
+    if (y < -32768.0f) return -32768;
+    return static_cast<int16_t>(y);
 }
 
 void ensureWire() {
@@ -69,7 +103,29 @@ bool configureWM8960(float initialSpeakerDb) {
     ok &= codec.setALRCGPIO();
     ok &= codec.enableMasterMode();
 
-    // DAC & Output Mixer -> Left Speaker (SL+ / SL-)
+    // Ext. Mic Input (LIN1 + RIN1 + MICBIAS 0.9*AVDD, 0 dB Boost + 0 dB PGA gegen Uebersteuerung)
+    ok &= codec.enableMicBias();
+    ok &= codec.setMicBiasVoltage(WM8960_MIC_BIAS_VOLTAGE_0_9_AVDD);
+    ok &= codec.enableLMIC();
+    ok &= codec.enableRMIC();
+    ok &= codec.connectLMN1();
+    ok &= codec.connectRMN1();
+    ok &= codec.disableLINMUTE();
+    ok &= codec.disableRINMUTE();
+    ok &= codec.setLINVOLDB(0.0f);
+    ok &= codec.setRINVOLDB(0.0f);
+    ok &= codec.setLMICBOOST(WM8960_MIC_BOOST_GAIN_0DB);
+    ok &= codec.setRMICBOOST(WM8960_MIC_BOOST_GAIN_0DB);
+    ok &= codec.connectLMIC2B();
+    ok &= codec.connectRMIC2B();
+    ok &= codec.enableAINL();
+    ok &= codec.enableAINR();
+    ok &= codec.enableAdcLeft();
+    ok &= codec.enableAdcRight();
+    ok &= codec.setAdcLeftDigitalVolumeDB(0.0f);
+    ok &= codec.setAdcRightDigitalVolumeDB(0.0f);
+
+    // DAC & Output Mixer -> Speakers (SL+/SL- & SR+/SR-)
     ok &= codec.enableDacLeft();
     ok &= codec.enableDacRight();
     // Use raw 255 (0 dB) directly to avoid SparkFun setDac*DigitalVolumeDB() offset bug
@@ -274,4 +330,131 @@ bool audioSetSpeakerVolumeDB(float dB) {
     }
     const float clamped = clampSpeakerDb(dB);
     return codec.setSpeakerVolumeDB(clamped);
+}
+
+bool audioSetMicGainDB(float dB) {
+    if (!wm8960Ready) {
+        return false;
+    }
+    const float clamped = clampMicDb(dB);
+    return codec.setLINVOLDB(clamped) && codec.setRINVOLDB(clamped);
+}
+
+void audioSetT1GainDB(float dB) {
+    float clamped = dB;
+    if (clamped < T1_MIN_DB) clamped = T1_MIN_DB;
+    if (clamped > T1_MAX_DB) clamped = T1_MAX_DB;
+    t1GainLinear = powf(10.0f, clamped / 20.0f);
+}
+
+bool audioInitPdmT1() {
+    if (pdmT1Initialized) {
+        return true;
+    }
+
+    i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    esp_err_t err = i2s_new_channel(&chanCfg, nullptr, &i2s0PdmHandle);
+    if (err != ESP_OK) {
+        Serial.printf("[Audio] ERROR: i2s_new_channel(I2S_NUM_0 PDM) failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    i2s_pdm_rx_config_t pdmCfg = {
+        .clk_cfg = I2S_PDM_RX_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE),
+        .slot_cfg = I2S_PDM_RX_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
+        .gpio_cfg = {
+            .clk = static_cast<gpio_num_t>(PIN_PDM_CLK),
+            .din = static_cast<gpio_num_t>(PIN_PDM_DATA),
+            .invert_flags = {
+                .clk_inv = false,
+            },
+        },
+    };
+
+    err = i2s_channel_init_pdm_rx_mode(i2s0PdmHandle, &pdmCfg);
+    if (err != ESP_OK) {
+        Serial.printf("[Audio] ERROR: i2s_channel_init_pdm_rx_mode failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    err = i2s_channel_enable(i2s0PdmHandle);
+    if (err != ESP_OK) {
+        Serial.printf("[Audio] ERROR: i2s_channel_enable(PDM) failed: %s\n", esp_err_to_name(err));
+        return false;
+    }
+
+    pdmT1Initialized = true;
+    Serial.println("[Audio] I2S_NUM_0 PDM RX (T1) enabled (16 kHz, 16-bit Mono).");
+    return true;
+}
+
+size_t audioReadT1(int16_t* dst, size_t maxSamples, uint32_t timeoutMs) {
+    if (!pdmT1Initialized || i2s0PdmHandle == nullptr || dst == nullptr || maxSamples == 0) {
+        return 0;
+    }
+
+    size_t totalRead = 0;
+    while (totalRead < maxSamples) {
+        const size_t chunk = (maxSamples - totalRead < RX_DMA_CHUNK) ? (maxSamples - totalRead) : RX_DMA_CHUNK;
+        size_t bytesRead = 0;
+        const esp_err_t err = i2s_channel_read(
+            i2s0PdmHandle, pdmDmaBuf, chunk * sizeof(int16_t), &bytesRead, pdMS_TO_TICKS(timeoutMs));
+        if (err != ESP_OK || bytesRead == 0) {
+            break;
+        }
+        const size_t samplesRead = bytesRead / sizeof(int16_t);
+        for (size_t i = 0; i < samplesRead; ++i) {
+            const int16_t dcFree = applyDcBlocker(pdmDmaBuf[i], &t1PrevX, &t1PrevY);
+            float scaled = static_cast<float>(dcFree) * t1GainLinear;
+            if (scaled > 32767.0f) scaled = 32767.0f;
+            if (scaled < -32768.0f) scaled = -32768.0f;
+            dst[totalRead + i] = static_cast<int16_t>(scaled);
+        }
+        totalRead += samplesRead;
+        if (samplesRead < chunk) {
+            break;
+        }
+    }
+    return totalRead;
+}
+
+size_t audioReadT2(int16_t* dstMono, size_t maxSamples, uint32_t timeoutMs) {
+    if (!i2s1Initialized || i2s1RxHandle == nullptr || dstMono == nullptr || maxSamples == 0) {
+        return 0;
+    }
+
+    size_t totalRead = 0;
+    while (totalRead < maxSamples) {
+        const size_t chunk = (maxSamples - totalRead < RX_DMA_CHUNK) ? (maxSamples - totalRead) : RX_DMA_CHUNK;
+        size_t bytesRead = 0;
+        const esp_err_t err = i2s_channel_read(
+            i2s1RxHandle, i2s1RxDmaBuf, chunk * 2 * sizeof(int16_t), &bytesRead, pdMS_TO_TICKS(timeoutMs));
+        if (err != ESP_OK || bytesRead == 0) {
+            break;
+        }
+        const size_t framesRead = bytesRead / (2 * sizeof(int16_t));
+        for (size_t i = 0; i < framesRead; ++i) {
+            int32_t mix = static_cast<int32_t>(i2s1RxDmaBuf[2 * i]) + static_cast<int32_t>(i2s1RxDmaBuf[2 * i + 1]);
+            if (mix > 32767) mix = 32767;
+            if (mix < -32768) mix = -32768;
+            dstMono[totalRead + i] = applyDcBlocker(mix, &t2PrevX, &t2PrevY);
+        }
+        totalRead += framesRead;
+        if (framesRead < chunk) {
+            break;
+        }
+    }
+    return totalRead;
+}
+
+float audioComputeRms(const int16_t* samples, size_t count) {
+    if (samples == nullptr || count == 0) {
+        return 0.0f;
+    }
+    double sumSq = 0.0;
+    for (size_t i = 0; i < count; ++i) {
+        const double norm = static_cast<double>(samples[i]) / 32768.0;
+        sumSq += norm * norm;
+    }
+    return static_cast<float>(sqrt(sumSq / static_cast<double>(count)));
 }
