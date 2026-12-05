@@ -484,6 +484,56 @@ void handleSerialCommand(char cmd) {
         case '-':
             adjustSpeakerDb(-3.0f);
             break;
+        case 'W': {
+            String args = Serial.readStringUntil('\n');
+            args.trim();
+            const int sp = args.indexOf(' ');
+            if (sp <= 0) {
+                Serial.println("ERR_ARGS");
+                break;
+            }
+            const String path = args.substring(0, sp);
+            const size_t total = static_cast<size_t>(args.substring(sp + 1).toInt());
+            if (!sdStatus.mounted || !path.startsWith("/rom/") || total == 0) {
+                Serial.println("ERR_PATH");
+                break;
+            }
+            SD.mkdir("/rom");
+            File f = SD.open(path, FILE_WRITE);
+            if (!f) {
+                Serial.println("ERR_OPEN");
+                break;
+            }
+            Serial.println("READY");
+            Serial.flush();
+            size_t written = 0;
+            size_t sinceAck = 0;
+            uint8_t buf[256];
+            uint32_t lastRx = millis();
+            while (written < total && (millis() - lastRx < 5000)) {
+                const int avail = Serial.available();
+                if (avail > 0) {
+                    const size_t toRead = min(static_cast<size_t>(avail), min(sizeof(buf), total - written));
+                    const size_t got = Serial.readBytes(buf, toRead);
+                    if (got > 0) {
+                        f.write(buf, got);
+                        written += got;
+                        sinceAck += got;
+                        lastRx = millis();
+                        if (sinceAck >= 256 || written == total) {
+                            sinceAck = 0;
+                            Serial.write('.');
+                            Serial.flush();
+                        }
+                    }
+                } else {
+                    delay(1);
+                }
+            }
+            f.close();
+            Serial.printf("\nWRITTEN %lu\n", static_cast<unsigned long>(written));
+            break;
+        }
         default:
             break;
     }
