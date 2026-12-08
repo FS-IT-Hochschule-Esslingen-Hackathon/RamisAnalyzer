@@ -41,9 +41,7 @@ volatile bool playJubelRequested = false;
 
 // Recorder state
 uint32_t cachedClipsGoal = 0;
-uint32_t cachedClipsPostHit = 0;
-uint32_t cachedClipsPlayNoise = 0;
-uint32_t cachedClipsSilence = 0;
+uint32_t cachedClipsNoGoal = 0;
 String activeClass = "goal";
 String activeChannel = "both";
 bool autoTriggerEnabled = false;
@@ -102,9 +100,7 @@ void refreshDisplay() {
                                   autoTriggerEnabled,
                                   isRecording,
                                   cachedClipsGoal,
-                                  cachedClipsPostHit,
-                                  cachedClipsPlayNoise,
-                                  cachedClipsSilence,
+                                  cachedClipsNoGoal,
                                   liveRmsT1,
                                   liveRmsT2);
         return;
@@ -118,14 +114,10 @@ void refreshDisplay() {
 void refreshClipCounts() {
     if (sdStatus.mounted) {
         cachedClipsGoal = sdCountClipsInClass("goal");
-        cachedClipsPostHit = sdCountClipsInClass("post_hit");
-        cachedClipsPlayNoise = sdCountClipsInClass("play_noise");
-        cachedClipsSilence = sdCountClipsInClass("silence");
+        cachedClipsNoGoal = sdCountClipsInClass("no_goal");
     } else {
         cachedClipsGoal = 0;
-        cachedClipsPostHit = 0;
-        cachedClipsPlayNoise = 0;
-        cachedClipsSilence = 0;
+        cachedClipsNoGoal = 0;
     }
 }
 
@@ -432,7 +424,7 @@ void handleSerialCommand(char cmd) {
             break;
         case '2':
             if (appMode == "match") registerGoal(2, 1.0f);
-            else { activeClass = "post_hit"; refreshDisplay(); }
+            else { activeClass = "no_goal"; refreshDisplay(); }
             break;
         case 'u':
         case 'U':
@@ -665,9 +657,7 @@ void setup() {
         out->rmsT2 = liveRmsT2;
         out->isRecording = isRecording;
         out->clipsGoal = cachedClipsGoal;
-        out->clipsPostHit = cachedClipsPostHit;
-        out->clipsPlayNoise = cachedClipsPlayNoise;
-        out->clipsSilence = cachedClipsSilence;
+        out->clipsNoGoal = cachedClipsNoGoal;
         out->appMode = appMode;
         out->matchState = currentMatchStateLabel();
         out->lastEvent = lastEventText;

@@ -6,3 +6,4 @@
 dataset/
 dataset_ei_ready/
 ROM/sd_ready/
+__pycache__/

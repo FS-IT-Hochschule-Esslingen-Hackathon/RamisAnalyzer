@@ -13,9 +13,7 @@ bool sdMounted = false;
 
 constexpr const char* DATASET_LABELS[] = {
     "goal",
-    "post_hit",
-    "play_noise",
-    "silence",
+    "no_goal",
 };
 
 void fillSdStatus(SdStatus* out, bool rwOk) {

@@ -99,9 +99,7 @@ button.danger{border-color:#6e2b2b;color:#ffa198}
   <h2>M2/M3 · Trainingsaufnahmen</h2>
   <div class="grid2" id="clsGrid">
     <button id="c_goal" onclick="act('set_class&val=goal')">goal (<span id="n_goal">0</span>)</button>
-    <button id="c_post_hit" onclick="act('set_class&val=post_hit')">post_hit (<span id="n_post_hit">0</span>)</button>
-    <button id="c_play_noise" onclick="act('set_class&val=play_noise')">play_noise (<span id="n_play_noise">0</span>)</button>
-    <button id="c_silence" onclick="act('set_class&val=silence')">silence (<span id="n_silence">0</span>)</button>
+    <button id="c_no_goal" onclick="act('set_class&val=no_goal')">no_goal (<span id="n_no_goal">0</span>)</button>
   </div>
   <div class="grid3" style="margin-top:8px">
     <button id="ch_both" onclick="act('set_channel&val=both')">T1 + T2</button>
@@ -161,11 +159,9 @@ function apply(s){
   document.getElementById('eventLine').textContent=(s.lastEvent||'Bereit.')+' ('+(s.lastInferMs||0)+' ms)';
 
   document.getElementById('n_goal').textContent=s.clips.goal;
-  document.getElementById('n_post_hit').textContent=s.clips.post_hit;
-  document.getElementById('n_play_noise').textContent=s.clips.play_noise;
-  document.getElementById('n_silence').textContent=s.clips.silence;
+  document.getElementById('n_no_goal').textContent=s.clips.no_goal;
 
-  ['goal','post_hit','play_noise','silence'].forEach(c=>{
+  ['goal','no_goal'].forEach(c=>{
     document.getElementById('c_'+c).className=(s.selectedClass===c)?'active':'';
   });
   ['both','t1','t2'].forEach(ch=>{
@@ -269,9 +265,7 @@ String buildStatusJson() {
     json += "\"isRecording\":" + String(gState.isRecording ? "true" : "false") + ",";
     json += "\"clips\":{";
     json += "\"goal\":" + String(gState.clipsGoal) + ",";
-    json += "\"post_hit\":" + String(gState.clipsPostHit) + ",";
-    json += "\"play_noise\":" + String(gState.clipsPlayNoise) + ",";
-    json += "\"silence\":" + String(gState.clipsSilence) + "},";
+    json += "\"no_goal\":" + String(gState.clipsNoGoal) + "},";
     json += "\"selectedClass\":\"" + jsonEscape(gState.selectedClass) + "\",";
     json += "\"selectedChannel\":\"" + jsonEscape(gState.selectedChannel) + "\",";
     json += "\"appMode\":\"" + jsonEscape(gState.appMode) + "\",";
@@ -327,7 +321,7 @@ void handleAction() {
     } else if (cmd == "del_file" && gCallbacks.onDeleteFile) {
         gState.lastMessage = gCallbacks.onDeleteFile(val);
     } else if (cmd == "set_class") {
-        if (val == "goal" || val == "post_hit" || val == "play_noise" || val == "silence") {
+        if (val == "goal" || val == "no_goal") {
             gState.selectedClass = val;
             gState.lastMessage = "Klasse gewaehlt: " + val;
         }
@@ -370,7 +364,7 @@ void handleAction() {
 
 void handleFiles() {
     String cls = server.arg("class");
-    if (cls != "goal" && cls != "post_hit" && cls != "play_noise" && cls != "silence") {
+    if (cls != "goal" && cls != "no_goal") {
         cls = gState.selectedClass;
     }
 

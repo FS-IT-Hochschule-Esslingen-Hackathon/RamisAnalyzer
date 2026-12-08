@@ -25,7 +25,7 @@ void spiBusInitShared();
 bool sdInit(SdStatus* statusOut = nullptr);
 
 /**
- * @brief Creates /dataset/{goal,post_hit,play_noise,silence} directories if missing.
+ * @brief Creates /dataset/{goal,no_goal} directories if missing.
  */
 bool sdEnsureDatasetDirs();
 

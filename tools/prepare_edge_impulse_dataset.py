@@ -12,7 +12,8 @@ import wave
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATASET_DIR = REPO_ROOT / "dataset"
 OUT_DIR = REPO_ROOT / "dataset_ei_ready"
-SOURCE_CLASSES = ("goal", "post_hit", "play_noise", "silence")
+SOURCE_CLASSES = ("goal", "no_goal")
+NO_GOAL_SUBTYPES = ("post_hit", "play_noise", "silence", "no_goal")
 
 SAMPLE_RATE = 16000
 CROP_SAMPLES = 19200     # 1.20 s -> 3 clean 1.00 s windows at stride 100 ms
@@ -22,11 +23,13 @@ MIN_PLAY_RMS = 0.0028    # filters near-silent play_noise clips
 
 # Cap per channel (t1, t2) for balanced no_goal composition (chronological order kept)
 MAX_PER_CH = {
-    "goal": None,      # all valid (31 t1 + 25 t2 = 56)
-    "post_hit": None,  # all valid (17 t1 + 17 t2 = 34)
-    "play_noise": 12,  # 12 t1 + 12 t2 = 24
-    "silence": 8,      # 8 t1 + 8 t2 = 16
+    "goal": None,        # all valid
+    "no_goal": None,     # all valid (new direct no_goal recordings)
+    "post_hit": None,    # all valid
+    "play_noise": None,  # all valid
+    "silence": 8,        # 8 t1 + 8 t2 = 16
 }
+SESSION_GAP_SEC = 120.0
 
 
 def read_wav_samples(path: Path) -> tuple[bool, list[int], str]:
@@ -60,9 +63,22 @@ def rms_of(samples: list[int]) -> float:
     return math.sqrt(sum((x / 32768.0) ** 2 for x in samples) / len(samples))
 
 
-def crop_for_class(cls: str, samples: list[int]) -> tuple[list[int] | None, str]:
+def subtype_of(src_cls: str, filename: str) -> str:
+    if src_cls == "goal":
+        return "goal"
+    lower = filename.lower()
+    if lower.startswith("post_hit_"):
+        return "post_hit"
+    if lower.startswith("play_noise_"):
+        return "play_noise"
+    if lower.startswith("silence_"):
+        return "silence"
+    return "no_goal"
+
+
+def crop_for_class(subtype: str, samples: list[int]) -> tuple[list[int] | None, str]:
     n = len(samples)
-    if cls in ("goal", "post_hit"):
+    if subtype in ("goal", "post_hit"):
         peak_idx = max(range(n), key=lambda i: abs(samples[i]))
         peak_val = abs(samples[peak_idx])
         if peak_val < MIN_EVENT_PEAK:
@@ -70,7 +86,7 @@ def crop_for_class(cls: str, samples: list[int]) -> tuple[list[int] | None, str]
         start = max(0, min(n - CROP_SAMPLES, peak_idx - PRE_PEAK_SAMPLES))
         return samples[start : start + CROP_SAMPLES], ""
 
-    if cls == "play_noise":
+    if subtype == "play_noise":
         best_start = 0
         best_rms = -1.0
         for start in range(0, n - CROP_SAMPLES + 1, 800):
@@ -80,6 +96,20 @@ def crop_for_class(cls: str, samples: list[int]) -> tuple[list[int] | None, str]
                 best_start = start
         if best_rms < MIN_PLAY_RMS:
             return None, f"near-silent (best_rms={best_rms:.4f})"
+        return samples[best_start : best_start + CROP_SAMPLES], ""
+
+    if subtype == "no_goal":
+        peak_idx = max(range(n), key=lambda i: abs(samples[i]))
+        if abs(samples[peak_idx]) >= MIN_EVENT_PEAK:
+            start = max(0, min(n - CROP_SAMPLES, peak_idx - PRE_PEAK_SAMPLES))
+            return samples[start : start + CROP_SAMPLES], ""
+        best_start = 0
+        best_rms = -1.0
+        for start in range(0, n - CROP_SAMPLES + 1, 800):
+            r = rms_of(samples[start : start + CROP_SAMPLES])
+            if r > best_rms:
+                best_rms = r
+                best_start = start
         return samples[best_start : best_start + CROP_SAMPLES], ""
 
     start = (n - CROP_SAMPLES) // 2
@@ -108,25 +138,34 @@ def main() -> int:
         "no_goal": {"train": 0, "test": 0, "t1": 0, "t2": 0},
     }
 
-    print(f"{'Source':<11} -> {'EI_Label':<8} | {'T1':>2} | {'T2':>2} | {'Used':>4} | {'Train':>5} | {'Test':>4} | {'AvgRMS':>7}")
-    print("-" * 68)
+    buckets: dict[str, dict[str, list[tuple[Path, list[int]]]]] = {
+        k: {"t1": [], "t2": [], "other": []}
+        for k in ("goal", *NO_GOAL_SUBTYPES)
+    }
 
-    for cls in SOURCE_CLASSES:
-        ei_label = "goal" if cls == "goal" else "no_goal"
-        cls_dir = DATASET_DIR / cls
+    for src_cls in SOURCE_CLASSES:
+        cls_dir = DATASET_DIR / src_cls
         files = sorted(cls_dir.glob("*.wav")) if cls_dir.exists() else []
-        kept_by_ch: dict[str, list[tuple[Path, list[int]]]] = {"t1": [], "t2": [], "other": []}
-
         for f in files:
             ok, samples, _ = read_wav_samples(f)
             if not ok:
                 continue
-            cropped, _ = crop_for_class(cls, samples)
+            sub = subtype_of(src_cls, f.name)
+            cropped, _ = crop_for_class(sub, samples)
             if cropped is None:
                 continue
-            kept_by_ch[channel_of(f.name)].append((f, cropped))
+            buckets[sub][channel_of(f.name)].append((f, cropped))
 
-        cap = MAX_PER_CH[cls]
+    print(f"{'Source':<11} -> {'EI_Label':<8} | {'T1':>2} | {'T2':>2} | {'Used':>4} | {'Train':>5} | {'Test':>4} | {'AvgRMS':>7}")
+    print("-" * 68)
+
+    for sub in ("goal", *NO_GOAL_SUBTYPES):
+        ei_label = "goal" if sub == "goal" else "no_goal"
+        kept_by_ch = buckets[sub]
+        if not any(kept_by_ch.values()):
+            continue
+
+        cap = MAX_PER_CH[sub]
         rms_vals: list[float] = []
         cls_train = 0
         cls_test = 0
@@ -134,7 +173,10 @@ def main() -> int:
         used_t2 = 0
 
         for ch_key in ("t1", "t2", "other"):
-            items = kept_by_ch[ch_key]
+            items = sorted(
+                kept_by_ch[ch_key],
+                key=lambda item: (item[0].stat().st_mtime, item[0].name),
+            )
             if cap is not None:
                 items = items[:cap]
             if not items:
@@ -144,21 +186,30 @@ def main() -> int:
             elif ch_key == "t2":
                 used_t2 += len(items)
 
-            n_train = int(len(items) * 0.8)
-            if len(items) >= 2 and n_train == len(items):
-                n_train = len(items) - 1
-            if len(items) == 1:
-                n_train = 1
+            sessions: list[list[tuple[Path, list[int]]]] = []
+            for item in items:
+                mtime = item[0].stat().st_mtime
+                if not sessions or (mtime - sessions[-1][-1][0].stat().st_mtime) > SESSION_GAP_SEC:
+                    sessions.append([item])
+                else:
+                    sessions[-1].append(item)
 
-            for src, cropped in items[:n_train]:
-                write_wav_samples(OUT_DIR / "training" / f"{ei_label}.{src.name}", cropped)
-                rms_vals.append(rms_of(cropped))
-                cls_train += 1
+            for sess in sessions:
+                n_train = int(len(sess) * 0.8)
+                if len(sess) >= 2 and n_train == len(sess):
+                    n_train = len(sess) - 1
+                if len(sess) == 1:
+                    n_train = 1
 
-            for src, cropped in items[n_train:]:
-                write_wav_samples(OUT_DIR / "testing" / f"{ei_label}.{src.name}", cropped)
-                rms_vals.append(rms_of(cropped))
-                cls_test += 1
+                for src, cropped in sess[:n_train]:
+                    write_wav_samples(OUT_DIR / "training" / f"{ei_label}.{src.name}", cropped)
+                    rms_vals.append(rms_of(cropped))
+                    cls_train += 1
+
+                for src, cropped in sess[n_train:]:
+                    write_wav_samples(OUT_DIR / "testing" / f"{ei_label}.{src.name}", cropped)
+                    rms_vals.append(rms_of(cropped))
+                    cls_test += 1
 
         ei_counts[ei_label]["train"] += cls_train
         ei_counts[ei_label]["test"] += cls_test
@@ -167,7 +218,7 @@ def main() -> int:
         avg_rms = (sum(rms_vals) / len(rms_vals)) if rms_vals else 0.0
 
         print(
-            f"{cls:<11} -> {ei_label:<8} | {used_t1:>2} | {used_t2:>2} | "
+            f"{sub:<11} -> {ei_label:<8} | {used_t1:>2} | {used_t2:>2} | "
             f"{len(rms_vals):>4} | {cls_train:>5} | {cls_test:>4} | {avg_rms:>7.4f}"
         )
 

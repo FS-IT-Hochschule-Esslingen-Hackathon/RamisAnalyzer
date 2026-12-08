@@ -76,9 +76,7 @@ void displayShowRecorderStatus(const char* activeClass,
                                bool autoTrigger,
                                bool isRecording,
                                uint32_t nGoal,
-                               uint32_t nPost,
-                               uint32_t nPlay,
-                               uint32_t nSil,
+                               uint32_t nNoGoal,
                                float rmsT1,
                                float rmsT2) {
     if (!isInitialized) {
@@ -102,11 +100,9 @@ void displayShowRecorderStatus(const char* activeClass,
     // Clip counts
     tft.setCursor(8, 38);
     tft.setTextColor(ST77XX_WHITE);
-    tft.printf("G:%lu P:%lu N:%lu S:%lu",
+    tft.printf("goal:%lu  no_goal:%lu",
                static_cast<unsigned long>(nGoal),
-               static_cast<unsigned long>(nPost),
-               static_cast<unsigned long>(nPlay),
-               static_cast<unsigned long>(nSil));
+               static_cast<unsigned long>(nNoGoal));
 
     // Live RMS bars for T1 & T2
     auto drawBar = [](int y, const char* lbl, float rms, uint16_t color) {

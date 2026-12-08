@@ -17,9 +17,7 @@ struct WebUiState {
     bool isRecording = false;
 
     uint32_t clipsGoal = 0;
-    uint32_t clipsPostHit = 0;
-    uint32_t clipsPlayNoise = 0;
-    uint32_t clipsSilence = 0;
+    uint32_t clipsNoGoal = 0;
 
     String selectedClass = "goal";
     String selectedChannel = "both";
