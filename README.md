@@ -1,52 +1,92 @@
-# Tischkicker Tor-Analysator — Projektplan
+# RamisAnalyzer - Tischkicker Torzähler mit TinyML
 
-> **Projektziel:** Akustische Tor-Erkennung an beiden Toren (**T1** & **T2**) eines Tischkickers mit einem **Seeed XIAO ESP32-S3 Sense** und **TinyML** (On-Device-Inferenz), inklusive Live-Spielstandsanzeige auf einem **Joy-IT RB-TFT1.8** (4-Draht-SPI) und Torjubel-Sound aus dem **internen Flash** über einen **Speaker** am **WM8960 Audio Codec Board**. *(Ohne SD-Karte.)*
+Ein automatischer Tischkicker-Torzähler mit Audio-Erkennung auf einem Seeed XIAO ESP32-S3 Sense, kleinem Display, Handy-Weboberfläche und Torjubel-Sound. Entstanden beim Embedded AI Hackathon der Fachschaft IT an der Hochschule Esslingen.
 
----
+## 1. Motivation
 
-## 1. Übersicht & Hardware-Setup
+Wir spielen in den Pausen gerne eine Runde Tischkicker. Dabei passiert eigentlich immer dasselbe: "Wie steht's eigentlich gerade?" Im Eifer des Gefechts vergisst garantiert jemand, den manuellen Zählstein weiterzuschieben.
 
-| Komponente | Rolle im System | Anbindung |
-|---|---|---|
-| **Seeed XIAO ESP32-S3 Sense** | Haupt-MCU (Dual-Core 240 MHz, 8 MB PSRAM, 8 MB Flash) | USB-C (Datenaufnahme am Laptop; im Spielbetrieb externes 5-V-Netzteil / Powerbank) |
-| **Builtin Mic** (XIAO Sense) | Sensor **Tor T1** | `I2S0` PDM RX intern (`GPIO42` CLK, `GPIO41` DATA) |
-| **Ext. Mic + WM8960 Audio Codec Board** | Sensor **Tor T2** (geschirmtes Audiokabel quer unter dem Kicker) | `I2S1` Full-Duplex RX (`ADCDAT` = `D2`) + `I2C` (`0x1A` auf `D4`/`D5`) |
-| **Speaker (am WM8960 Audio Codec Board)** | Torjubel / Sound-Feedback aus internem Flash/LittleFS | `I2S1` Full-Duplex TX (`DACDAT` = `D3`) |
-| **Joy-IT RB-TFT1.8 (ST7735R)** | Spielstand- & Status-Anzeige (128×160 px, 3,3 V) | **4-Draht-SPI** (`D8` SCK, `D10` MOSI, `D9` RS/DC, `D7` CS) |
-| **Status-LED (`LED_BUILTIN`)** | Visuelles Feedback (frei, da keine SD-Karte genutzt wird) | `GPIO21` intern |
+Deshalb wollten wir einen einfachen, automatischen Torzähler bauen, der den Spielstand von selbst mitzählt, ohne dass man groß am Kicker herumbasteln muss. Die Idee war, die Tore einfach über den Klang zu erkennen, weil ein Ball im Torkasten anders klingt als normales Geklapper oder ein Pfostentreffer.
 
-> [!NOTE]
-> **Warum ohne SD-Karte?** Trainingsdaten (`M2`/`M3`) werden bei der Aufnahme direkt per USB-C an ein Python-Skript auf dem Laptop gestreamt (`tools/record_wav.py`). Der Torjubel-Sound (~64 KB für 2 s @ 16 kHz) liegt direkt im 8-MB-Flash des ESP32-S3. Dadurch bleibt `D9` (`GPIO8`) frei und das RB-TFT1.8 passt samt WM8960-Full-Duplex und `MCLK` exakt auf alle 11 Pins.
+## 2. Unser Plan
 
----
+Vor dem Start hatten wir einen ziemlich klaren Plan:
 
-## 2. Definition of Done (DoD)
+- An beiden Toren sitzt jeweils ein Mikrofon (einmal das eingebaute Mikrofon am Board für Tor 1 und ein externes Mikrofon mit Kabel für Tor 2).
+- Ein kleines KI-Modell läuft direkt auf dem Mikrocontroller und entscheidet live, ob gerade ein Tor gefallen ist oder nicht.
+- Ein kleines Farbdisplay zeigt den aktuellen Spielstand an.
+- Bei jedem Tor spielt ein kleiner Lautsprecher einen Jubel-Sound ab.
+- Am Anfang dachten wir, dass wir ohne SD-Karte auskommen und die Trainingsdaten einfach über USB am Laptop aufnehmen.
 
-Das Projekt gilt als erfolgreich abgeschlossen, wenn:
+Grob hatten wir das Ganze in kleine Schritte aufgeteilt: erst die Hardware einzeln testen, dann Geräusche am Kicker aufnehmen, das Modell trainieren und am Schluss alles zusammenbringen.
 
-1. **Hardware-Bringup:** XIAO ESP32-S3 Sense (8 MB PSRAM), WM8960 (`0x1A` inkl. Mic-In + Speaker-Out) und RB-TFT1.8 (4-Draht-SPI) stabil zusammenarbeiten.
-2. **Datensatz & Modell:** Reale Kicker-Audioaufnahmen (`goal`, `post_hit`, `play_noise`, `silence`) per USB-C am Laptop gesammelt und ein Edge-Impulse-TinyML-Modell (`Audio MFE` + `2D-CNN`, `EON` + `Int8`) trainiert und als C++-Library exportiert wurde.
-3. **Echtzeit-Erkennung:** Beide Tore (`T1` via Builtin Mic + DC-Blocker, `T2` via Ext. Mic am WM8960) werden kontinuierlich in Echtzeit via `run_classifier()` klassifiziert, inklusive RMS-Energy-Gate, Übersprech-Filter (RMS-Energievergleich), Cooldown (2,5 s) und **akustischer Stummschaltung während der Speaker-Wiedergabe (+500 ms)**.
-4. **Anzeige & Audio-Feedback:** Das RB-TFT1.8 zeigt den aktuellen Spielstand (`T1 : T2`), das letzte Ereignis und den Systemstatus; bei einem Tor spielt der Speaker den Torjubel-Sound aus dem internen Flash.
-5. **Dokumentation & Repo:** Code liegt sauber im eigenen Git-Repository mit eigener `README.md` (inkl. Schaltplan/Pinout).
+![Aufbau am Tischkicker](docs/kicker_aufbau.svg)
 
----
+## 3. Umsetzung
 
-## 3. Planungsdokumente (Index)
+### Was wir gebaut haben
 
-| Dokument | Inhalt |
-|---|---|
-| [ARCHITECTURE_HARDWARE.md](ARCHITECTURE_HARDWARE.md) | System-Layout (`T1`/`T2`, WM8960, Speaker, RB-TFT1.8 SPI), komplette 11-Pin-Belegung, Stromversorgung |
-| [TINYML_PIPELINE.md](TINYML_PIPELINE.md) | Dual-Channel-Audio (`I2S0` + `I2S1` Full-Duplex), USB-WAV-Capture, Edge Impulse, DMA-RAM vs. PSRAM, Speaker-Mute |
-| [BUILD_PLAN.md](BUILD_PLAN.md) | 6 Meilensteine (`M0`–`M5`) mit konkreten Aufgaben und Verifikationskriterien |
-| [AGENT_HANDOFF.md](AGENT_HANDOFF.md) | Direkt-Briefing für den Bau-Agenten inkl. `platformio.ini`, `include/config.h`, Modulstruktur & Fallstricken |
+Am Ende ist ein eigenständiges kleines Gerät herausgekommen, das komplett ohne Laptop oder Cloud am Tischkicker läuft:
 
----
+- **Live-Torerkennung auf beiden Toren:** Der ESP32-S3 hört dauerhaft beide Mikrofone ab und lässt ein kleines Edge-Impulse-Modell (Int8-quantisiert) direkt auf dem Chip laufen. Bei einem erkannten Tor zählt der Spielstand hoch und über den Lautsprecher läuft ein Torjubel.
+- **Boot-Banner und Sounds von der microSD:** Über den microSD-Slot auf dem Board zeigt das Display beim Einschalten unser eigenes Startbild (`ROM/banner.png`) und spielt einen kurzen Start-Sound ab, bevor der Spielstand erscheint.
+- **Handy-Weboberfläche:** Weil niemand beim Kickern einen Laptop danebenstehen haben will, macht der ESP32 ein eigenes WLAN auf (`Tischkicker-AI`, erreichbar unter `http://192.168.4.1/`). Darüber kann man den Spielstand korrigieren (Undo, Reset, manuelles Tor), die Lautstärke anpassen und auch direkt neue Trainings-Clips (`goal` / `no_goal`) auf der SD-Karte aufnehmen und im Browser anhören.
+- **Trainingsdaten vom echten Kicker:** Wir haben echte Tore, Pfostentreffer, normales Spielgeklapper und Hintergrundgeräusche auf beiden Seiten aufgenommen. Im Modell fassen wir alles in zwei Klassen zusammen: `goal` und `no_goal`. Damit kam das Modell in Edge Impulse auf rund 91,7 % Genauigkeit.
 
-## 4. Referenzen im Hackathon-Repository
+### Was uns Probleme gemacht hat
 
-- [BoardDocs: XIAO ESP32-S3 Sense](../BoardDocs/XIAO-ESP32-S3-Sense/README.md) & [Basisboard XIAO ESP32-S3](../BoardDocs/XIAO-ESP32-S3/README.md)
-- [Erste Schritte (VS Code + PlatformIO)](../GettingStarted/README.md)
-- [Dos & Don'ts (Spannung, USB, Löten, Akkus)](../DosAndDonts/README.md)
-- [Ressourcen (Edge Impulse, ESP32, Git)](../Resources/README.md) & [Edge Impulse: Sound Recognition Tutorial](https://docs.edgeimpulse.com/tutorials/end-to-end/sound-recognition)
-- [Materialliste](../MaterialsList/hackathon-stueckliste.csv)
+Ganz reibungslos lief es natürlich nicht. Hier die nervigsten Baustellen aus dem Hackathon:
+
+- **Audio-Pegel und DC-Offset:** Das eingebaute Mikrofon (Tor 1) hatte einen starken Gleichanteil im Signal, das externe Mikrofon (Tor 2) war dagegen viel zu laut und hat bei harten Schüssen übersteuert. Mit einem einfachen Filter im Code und `-6 dB` Eingangspegel am WM8960-Board hat es dann gepasst.
+- **Mehrere Modell-Versionen wegen Overfitting auf laute Geräusche:** Unsere ersten Modelle haben zu stark auf reine Lautstärke reagiert statt wirklich auf den typischen Klang im Torkasten. Dadurch haben kurze, laute Geräusche wie plötzliches Reden, Lachen oder Schreien neben dem Kicker öfter fälschlicherweise ein Tor ausgelöst. Wir mussten das Modell über mehrere Iterationen nachschärfen und gezielt mehr Negativbeispiele (`no_goal`) aufnehmen, bis es stabil lief.
+- **Verkabelung und sicheres Löten:** Gerade rund um den kleinen XIAO, das Audio-Board, das Display und das lange Mikrofonkabel unterm Kicker war die Verdrahtung ordentlich Gefummel. Sauber und sicher zu löten, sodass am wackelnden Tischkicker nichts lose wird oder Wackelkontakte bekommt, hat uns ziemlich viel Zeit gekostet.
+
+## 4. Teileliste & Tech-Stack
+
+### Teileliste
+
+| Menge | Bauteil | Wofür? |
+|---:|---|---|
+| 1x | Seeed XIAO ESP32-S3 Sense | Mikrocontroller, eingebautes Mikrofon (Tor 1) und microSD-Slot |
+| 1x | WM8960 Audio Codec Board | Mikrofoneingang für Tor 2 und Ausgang für den Lautsprecher |
+| 1x | Externes Mikrofon + geschirmtes Kabel | Mikrofon für Tor 2 |
+| 1x | Kleiner Mono-Lautsprecher (3 W, 4 Ohm) | Start-Sound und Torjubel |
+| 1x | Joy-IT RB-TFT1.8 (1,8" Farbdisplay) | Boot-Banner und Spielstandsanzeige |
+| 1x | microSD-Karte (FAT32) | Bilder, Sounds (`/rom/`) und Audio-Aufnahmen (`/dataset/`) |
+| 1x | USB-C Netzteil oder Powerbank (5 V) | Stromversorgung am Kicker (wegen dem Lautsprecher lieber nicht dauerhaft am Laptop-USB) |
+| div. | Breadboard, Jumperkabel, Schaltdraht | Verkabelung |
+
+![Verkabelung und Pin-Belegung](docs/verkabelung.svg)
+
+### Tech-Stack
+
+- **Firmware:** C++ mit Arduino-Framework auf ESP32-S3, gebaut mit **PlatformIO** (`pioarduino`) und FreeRTOS (Audio und KI getrennt auf beiden Kernen)
+- **KI / Audio:** **Edge Impulse** (MFE-Features + kleines 2D-CNN, Int8-quantisiert), ESP-IDF I2S-Treiber und SparkFun WM8960 Library
+- **Display & Web-UI:** Adafruit GFX / ST7735 sowie eigener Wi-Fi Access Point mit kleinem Webserver direkt auf dem ESP32
+- **Hilfsskripte:** Python 3 mit FFmpeg und Pillow (in [`tools/`](tools/)) zum Konvertieren von Banner und Sounds für die SD-Karte sowie zum Vorbereiten der Trainingsdaten
+
+### Kurz zum Ausprobieren
+
+1. Banner und Sounds für die microSD umwandeln und in `/rom/` auf die Karte kopieren:
+   ```bash
+   python3 tools/prepare_sd_rom.py
+   ```
+2. Firmware bauen und flashen:
+   ```bash
+   pio run -t upload
+   ```
+3. Mit dem WLAN `Tischkicker-AI` (Passwort: `kicker123`) verbinden, im Browser `http://192.168.4.1/` öffnen und losspielen.
+
+## 5. Wie wir KI zum Bauen benutzt haben
+
+Beim Entwickeln haben wir einen KI-Coding-Agenten direkt in unserem Repository eingesetzt. Damit das Ganze sauber bleibt, haben wir ihm ein einfaches Setup vorgegeben:
+
+- In der [`AGENTS.md`](AGENTS.md) stehen klare Grundregeln: erst im Hackathon-Repo nach Pinouts und Sicherheitsregeln schauen, alle Pins zentral in [`include/config.h`](include/config.h) pflegen, nach Änderungen wirklich bauen und testen und keine halben Sachen behaupten.
+- In [`docs/`](docs/) lagen kurze Notizen zu unserem Plan, der Hardware und den einzelnen Schritten, an denen sich der Agent orientieren konnte.
+- Der Agent hat dann den Großteil vom C++-Code, die kleine Handy-Weboberfläche und die Python-Skripte in [`tools/`](tools/) geschrieben und beim Debuggen geholfen, während wir uns um Hardware, Löten, Audio-Aufnahmen am Kicker und das Modelltraining in Edge Impulse gekümmert haben.
+
+## 6. TL;DR
+
+- **Idee:** Nie wieder in der Pause beim Kickern den Spielstand vergessen.
+- **Ergebnis:** Ein fertiger, akustischer Torzähler auf einem XIAO ESP32-S3 Sense mit Display, Handy-Weboberfläche, Start-Intro und Torjubel.
+- **Was wir mitgenommen haben:** Sauberes Löten und Verkabeln spart später viel Frust, gute Trainingsdaten gegen Fehlalarme sind wichtiger als das komplizierteste Modell, und mit einem gut eingerichteten KI-Agenten kommt man bei einem Hackathon richtig weit.
