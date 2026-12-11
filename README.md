@@ -1,3 +1,5 @@
+# Hackathon WS 26-27 SlopMaxxer
+
 # RamisAnalyzer - Tischkicker Torzähler mit TinyML
 
 Ein automatischer Tischkicker-Torzähler mit Audio-Erkennung auf einem Seeed XIAO ESP32-S3 Sense, kleinem Display, Handy-Weboberfläche und Torjubel-Sound. Entstanden beim Embedded AI Hackathon der Fachschaft IT an der Hochschule Esslingen.
